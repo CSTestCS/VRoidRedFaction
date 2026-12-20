@@ -27,16 +27,13 @@ public static class PreviewRenderer
         var bodyH = MathF.Max(1e-4f, maxUp - minUp);
         var margin = 0.06f * height;
         var half = width / 2;
-        // Centre on the skeleton (accessories can pull the mesh centroid far off), fit height and width.
-        var centre = d.Bones.Length > 0 ? d.Bones.Aggregate(Vector3.Zero, (a, p) => a + p) / d.Bones.Length
-            : d.Positions.Aggregate(Vector3.Zero, (a, p) => a + p) / d.Positions.Length;
-        // Fit the body (skeleton) rather than every vertex: a large accessory should not shrink the avatar.
-        var extent = 1e-4f;
-        foreach (var p in d.Bones.Length > 0 ? d.Bones : d.Positions)
-        {
-            var q = p - centre;
-            extent = MathF.Max(extent, MathF.Max(MathF.Abs(Vector3.Dot(q, left)), MathF.Abs(Vector3.Dot(q, fwd))) * 1.12f);
-        }
+        // Frame the body: medians and percentiles ignore large accessories and far-away helper bones (camera).
+        static float Median(IEnumerable<float> v) { var a = v.OrderBy(x => x).ToArray(); return a[a.Length / 2]; }
+        var centre = Median(d.Positions.Select(p => Vector3.Dot(p, left))) * left + Median(d.Positions.Select(p => Vector3.Dot(p, fwd))) * fwd;
+        var framePoints = d.Bones.Length >= 8 ? d.Bones : d.Positions;
+        var reach = framePoints.Select(p => { var q = p - centre; return MathF.Max(MathF.Abs(Vector3.Dot(q, left)), MathF.Abs(Vector3.Dot(q, fwd))); })
+            .OrderBy(x => x).ToArray();
+        var extent = MathF.Max(1e-4f, reach[(int)((reach.Length - 1) * 0.95f)] * 1.15f);
         var scale = MathF.Min((height - 2 * margin) / bodyH, (half / 2f - margin * 0.5f) / extent);
 
         var zbuf = new float[width * height];
@@ -72,6 +69,7 @@ public static class PreviewRenderer
             {
                 var p = d.BoneParents[i];
                 if (p < 0 || p >= d.Bones.Length) continue;
+                if (Vector3.Distance(d.Bones[p], d.Bones[i]) > bodyH * 0.6f) continue; // helper bones such as a camera
                 var lo = half * view; var hi = half * (view + 1);
                 Line(img, Project(d.Bones[p]), Project(d.Bones[i]), new Vector3(90, 220, 255), x => x >= lo && x < hi);
             }

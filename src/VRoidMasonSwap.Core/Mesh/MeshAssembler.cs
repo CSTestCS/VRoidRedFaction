@@ -120,7 +120,11 @@ public static class MeshAssembler
         var groups = mason.BlocksOf(lod0).Select(b => DiffuseOf(b.MaterialIndex)).Where(n => n != null).Select(n => n!)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (groups.Count == 0)
-            throw new InvalidOperationException("None of Mason's textures could be identified as a replaceable colour texture.");
+        {
+            var detail = string.Join("; ", mason.Materials.Select((m, i) => $"material {i}: " + string.Join(", ", m.Textures.Select(t =>
+                textures.TryGetValue(t.name, out var ts) ? $"{t.name} [slot {t.slot}, {ts.Texture.Width}x{ts.Texture.Height} {ts.Texture.Format}, frame ok={PegFile.FrameMatchesChain(ts.Texture)}]" : $"{t.name} [slot {t.slot}, not found]"))));
+            throw new InvalidOperationException("None of Mason's textures could be identified as a replaceable colour texture. " + detail);
+        }
         report.Add("Mason texture slots used for the avatar: " + string.Join(", ", groups.Select(g => $"{g} ({textures[g].Texture.Width}x{textures[g].Texture.Height} {textures[g].Texture.Format})")));
 
         // ---------- 4. distribute avatar materials over the slots ----------

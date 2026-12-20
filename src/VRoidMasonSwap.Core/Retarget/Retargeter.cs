@@ -215,9 +215,35 @@ public static class Retargeter
                 var ml = Vector3.Distance(masonPos[rb], masonPos[rc]);
                 if (ml > 1e-5f) stretch[rb] = Vector3.Distance(newBind[rb], newBind[rc]) / ml;
             }
-            // Every other bone (twist, helper, attachment, virtual) keeps its offset from its nearest mapped
-            // ancestor, stretched like that ancestor's segment.
+            // Bones lying along a limb segment (twist bones, spine bends) keep their relative place on that
+            // segment, whatever their parent is.
+            var segments = new List<(int a, int b)>();
+            foreach (var (bone, child) in BoneMap.AlignedSegments())
+                if (map.HumanoidToRig.TryGetValue(bone, out var sa) && map.HumanoidToRig.TryGetValue(child, out var sb) && sa != sb && mapped[sa] && mapped[sb])
+                    segments.Add((sa, sb));
+            if (mapped[map.HumanoidToRig["hips"]] && Has("spine") && map.HumanoidToRig.TryGetValue("spine", out var sp) && mapped[sp] && sp != map.HumanoidToRig["hips"])
+                segments.Add((map.HumanoidToRig["hips"], sp));
             var done = (bool[])mapped.Clone();
+            for (var i = 0; i < rig.Bones.Count; i++)
+            {
+                if (done[i]) continue;
+                var best = double.MaxValue;
+                foreach (var (a, b) in segments)
+                {
+                    var seg = masonPos[b] - masonPos[a];
+                    var len = seg.Length();
+                    if (len < 1e-5f) continue;
+                    var t = Vector3.Dot(masonPos[i] - masonPos[a], seg) / (len * len);
+                    if (t < -0.02f || t > 1.02f) continue;
+                    var perp = masonPos[i] - (masonPos[a] + t * seg);
+                    if (perp.Length() > 0.25f * len || perp.Length() >= best) continue;
+                    best = perp.Length();
+                    newBind[i] = Vector3.Lerp(newBind[a], newBind[b], t) + perp * stretch[a];
+                    done[i] = true;
+                }
+            }
+            // Every other bone (helper, attachment, virtual) keeps its offset from its nearest mapped
+            // ancestor, stretched like that ancestor's segment.
             for (var i = 0; i < rig.Bones.Count; i++) Resolve(i);
             void Resolve(int i)
             {

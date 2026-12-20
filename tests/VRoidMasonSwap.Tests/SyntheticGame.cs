@@ -17,7 +17,55 @@ public static class SyntheticGame
 
     public sealed record BoneDef(string Name, string? Parent, Vector3 Position);
 
-    /// <summary>Mason-like skeleton, Y up, facing +Z, left = +X, 1.8 units tall, arms in a T pose.</summary>
+    /// <summary>
+    /// Mason's real bone list (names and order from the game's mason.rig_pc), with made-up positions: Y up,
+    /// facing +Z, left = +X, 1.8 units tall, T pose. Mason has no plain upper arm / forearm bones, only twist
+    /// bones. The exact parenting of those is not known, so two plausible layouts are offered.
+    /// </summary>
+    public static List<BoneDef> MasonSkeleton(bool chainedTwists = true)
+    {
+        var b = new List<BoneDef>();
+        void Add(string n, string? p, float x, float y, float z) => b.Add(new BoneDef(n, p, new Vector3(x, y, z)));
+        Add("root", null, 0, 0, 0);
+        Add("pelvis", "root", 0, 1.0f, 0);
+        Add("l-thigh", "pelvis", 0.1f, 0.95f, 0); Add("r-thigh", "pelvis", -0.1f, 0.95f, 0);
+        Add("spine", "pelvis", 0, 1.1f, 0);
+        Add("l-calf", "l-thigh", 0.1f, 0.5f, 0); Add("r-calf", "r-thigh", -0.1f, 0.5f, 0);
+        Add("spine1", "spine", 0, 1.25f, 0);
+        Add("l-foot", "l-calf", 0.1f, 0.08f, 0); Add("r-foot", "r-calf", -0.1f, 0.08f, 0);
+        Add("spine2", "spine1", 0, 1.4f, 0);
+        Add("l-toe0", "l-foot", 0.1f, 0.02f, 0.13f); Add("r-toe0", "r-foot", -0.1f, 0.02f, 0.13f);
+        Add("neck", "spine2", 0, 1.55f, 0);
+        Add("head", "neck", 0, 1.63f, 0);
+        Add("l-clavicle", "spine2", 0.04f, 1.48f, 0); Add("r-clavicle", "spine2", -0.04f, 1.48f, 0);
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) })
+        {
+            // chained: clavicle > upperarmtwist1 > upperarmtwist2 > foretwist > foretwist1 > hand
+            // branched: twist2 hangs off twist1, the forearm chain hangs off twist1, the hand off foretwist
+            Add($"{p}-upperarmtwist1", $"{p}-clavicle", 0.18f * s, 1.48f, 0);
+        }
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) }) Add($"{p}-upperarmtwist2", $"{p}-upperarmtwist1", 0.31f * s, 1.48f, 0);
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) }) Add($"{p}-foretwist", chainedTwists ? $"{p}-upperarmtwist2" : $"{p}-upperarmtwist1", 0.45f * s, 1.48f, 0);
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) }) Add($"{p}-foretwist1", $"{p}-foretwist", 0.58f * s, 1.48f, 0);
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) }) Add($"{p}-hand", chainedTwists ? $"{p}-foretwist1" : $"{p}-foretwist", 0.70f * s, 1.48f, 0);
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) })
+        {
+            for (var f = 1; f <= 4; f++) Add($"{p}-finger{f}", $"{p}-hand", 0.78f * s, 1.48f, 0.05f - f * 0.02f);
+            Add($"{p}-handprop", $"{p}-hand", 0.74f * s, 1.46f, 0.03f);
+            Add($"{p}-thumb1", $"{p}-hand", 0.74f * s, 1.47f, 0.06f);
+        }
+        foreach (var (p, s) in new[] { ("l", 1f), ("r", -1f) })
+        {
+            for (var f = 1; f <= 4; f++) Add($"{p}-finger{f}1", $"{p}-finger{f}", 0.83f * s, 1.48f, 0.05f - f * 0.02f);
+            Add($"{p}-thumb11", $"{p}-thumb1", 0.78f * s, 1.47f, 0.09f);
+        }
+        Add("spinebend", "spine", 0, 1.18f, 0);
+        Add("l-eye", "head", 0.03f, 1.7f, 0.08f); Add("r-eye", "head", -0.03f, 1.7f, 0.08f);
+        Add("camera", "root", 0, 1.6f, -1.5f);
+        return b;
+    }
+
+    /// <summary>Generic Biped-named skeleton (plain upper arm / forearm bones).</summary>
     public static List<BoneDef> Skeleton()
     {
         var bones = new List<BoneDef>
@@ -125,7 +173,7 @@ public static class SyntheticGame
         for (var i = 0; i < n; i++)
         {
             var b = bones[i];
-            if (b.Parent == null || b.Name.Contains("vid")) continue;
+            if (b.Parent == null || b.Name.Contains("vid") || b.Name.Contains("camera") || b.Name.Contains("eye") || b.Name.Contains("prop") || b.Name == "spinebend") continue;
             var parent = bones.FindIndex(x => x.Name == b.Parent);
             if (bones[parent].Name == "root") continue;
             var r = b.Name.Contains("finger") || b.Name.Contains("toe") ? 0.025f : b.Name.StartsWith("spine") || b.Name == "neck" ? 0.12f : 0.05f;
@@ -380,26 +428,35 @@ public static class SyntheticGame
         "</Table>\r\n</root>\r\n";
 
     /// <summary>Writes a complete fake install to <paramref name="root"/>.</summary>
-    public static void Create(string root)
+    public static void Create(string root, bool chainedTwists = true, bool texturesElsewhere = false)
     {
         Directory.CreateDirectory(Path.Combine(root, "data"));
         File.WriteAllBytes(Path.Combine(root, "rfg.exe"), new byte[] { 0x4D, 0x5A });
 
-        var bones = Skeleton();
+        var bones = MasonSkeleton(chainedTwists);
         var (mc, mg) = Mesh(bones, "mason_body_d.tga", "mason_body_n.tga");
         var rig = Rig(bones);
         var (pc, pg) = Peg(("mason_body_d.tga", 256, 400), ("mason_body_n.tga", 128, 402));
-        var str2Bytes = Pack("mason.str2_pc", new[]
-        {
-            new PackEntry("mason.ccmesh_pc", mc), new PackEntry("mason.rig_pc", rig),
-            new PackEntry("mason.cpeg_pc", pc), new PackEntry("mason.gcmesh_pc", mg), new PackEntry("mason.gpeg_pc", pg),
-        }, compacted: true, alignment: 1);
-        var str2 = Packfile.Read("mason.str2_pc", str2Bytes);
-        var asm = Asm("mason", str2, new[] { "mason.ccmesh_pc", "mason.rig_pc", "mason.cpeg_pc" });
+        var meshEntries = new List<PackEntry> { new("mason.ccmesh_pc", mc), new("mason.rig_pc", rig) };
+        if (!texturesElsewhere) meshEntries.Add(new("mason.cpeg_pc", pc));
+        meshEntries.Add(new("mason.gcmesh_pc", mg));
+        if (!texturesElsewhere) meshEntries.Add(new("mason.gpeg_pc", pg));
+        var str2Bytes = Pack("rfg_PC.str2_pc", meshEntries, compacted: true, alignment: 1);
+        var str2 = Packfile.Read("rfg_PC.str2_pc", str2Bytes);
+        var asm = Asm("rfg_PC", str2, meshEntries.Where(e => e.Name.StartsWith("mason.c") || e.Name.EndsWith("rig_pc")).Select(e => e.Name).ToList());
         File.WriteAllBytes(Path.Combine(root, "data", "humans.vpp_pc"), Pack("humans.vpp_pc", new[]
         {
-            new PackEntry("humans.asm_pc", asm), new PackEntry("mason.str2_pc", str2Bytes), new PackEntry("readme.txt", "x"u8.ToArray()),
+            new PackEntry("humans.asm_pc", asm), new PackEntry("rfg_PC.str2_pc", str2Bytes), new PackEntry("readme.txt", "x"u8.ToArray()),
         }, compacted: false));
+        if (texturesElsewhere)
+        {
+            var texStr2Bytes = Pack("mason_textures.str2_pc", new[] { new PackEntry("mason_body.cpeg_pc", pc), new PackEntry("mason_body.gpeg_pc", pg) }, compacted: true, alignment: 1);
+            var texAsm = Asm("mason_textures", Packfile.Read("mason_textures.str2_pc", texStr2Bytes), new[] { "mason_body.cpeg_pc" });
+            File.WriteAllBytes(Path.Combine(root, "data", "skins.vpp_pc"), Pack("skins.vpp_pc", new[]
+            {
+                new PackEntry("skins.asm_pc", texAsm), new PackEntry("mason_textures.str2_pc", texStr2Bytes),
+            }, compacted: false));
+        }
         File.WriteAllBytes(Path.Combine(root, "data", "table.vpp_pc"), Pack("table.vpp_pc", new[]
         {
             new PackEntry("character.xtbl", Encoding.Latin1.GetBytes(CharacterXtbl)),

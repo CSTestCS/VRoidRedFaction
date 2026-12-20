@@ -74,6 +74,39 @@ public class PipelineTests
         Assert.Equal("l-finger1", R("leftIndexProximal"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BoneMapHandlesMasonsTwistOnlyArms(bool chained)
+    {
+        var rig = RigFile.Read("mason.rig_pc", SyntheticGame.Rig(SyntheticGame.MasonSkeleton(chained)));
+        // The rig file must list the bones exactly as the game's mason.rig_pc does.
+        Assert.Equal("root, pelvis, l-thigh, r-thigh, spine, l-calf, r-calf, spine1, l-foot, r-foot, spine2, l-toe0, r-toe0, neck, head, l-clavicle, r-clavicle, " +
+                     "l-upperarmtwist1, r-upperarmtwist1, l-upperarmtwist2, r-upperarmtwist2, l-foretwist, r-foretwist, l-foretwist1, r-foretwist1, l-hand, r-hand, " +
+                     "l-finger1, l-finger2, l-finger3, l-finger4, l-handprop, l-thumb1, r-finger1, r-finger2, r-finger3, r-finger4, r-handprop, r-thumb1, " +
+                     "l-finger11, l-finger21, l-finger31, l-finger41, l-thumb11, r-finger11, r-finger21, r-finger31, r-finger41, r-thumb11, spinebend, l-eye, r-eye, camera",
+            string.Join(", ", rig.Bones.Select(b => b.Name)));
+        var humanoid = new[] { "hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
+            "rightUpperArm", "rightLowerArm", "rightHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
+            "leftThumbMetacarpal", "leftThumbProximal", "leftThumbDistal", "leftIndexProximal", "leftIndexIntermediate", "leftLittleProximal", "rightMiddleIntermediate" };
+        var map = BoneMap.Build(rig, humanoid);
+        string R(string h) => rig.Bones[map.HumanoidToRig[h]].Name;
+        Assert.Equal("l-upperarmtwist1", R("leftUpperArm"));
+        Assert.Equal("r-upperarmtwist1", R("rightUpperArm"));
+        Assert.Equal("l-foretwist", R("leftLowerArm"));
+        Assert.Equal("r-foretwist", R("rightLowerArm"));
+        Assert.Equal("l-hand", R("leftHand"));
+        Assert.Equal("l-clavicle", R("leftShoulder"));
+        Assert.Equal("l-thumb1", R("leftThumbMetacarpal"));
+        Assert.Equal("l-thumb11", R("leftThumbProximal"));
+        Assert.Equal("l-finger1", R("leftIndexProximal"));
+        Assert.Equal("l-finger11", R("leftIndexIntermediate"));
+        Assert.Equal("l-finger4", R("leftLittleProximal"));
+        Assert.Equal("r-finger21", R("rightMiddleIntermediate"));
+        Assert.Equal("spine", R("spine"));
+        Assert.Equal("spine2", R("upperChest"));
+    }
+
     [Fact]
     public void SimplifierReducesAGrid()
     {
@@ -139,17 +172,18 @@ public class PipelineTests
     }
 
     [Theory]
-    [InlineData("Seed-san.vrm", ProportionMode.KeepAvatarProportions)]
-    [InlineData("AliciaSolid_vrm-0.51.vrm", ProportionMode.KeepAvatarProportions)]
-    [InlineData("AliciaSolid_vrm-0.51.vrm", ProportionMode.MatchMasonSkeleton)]
-    public void EndToEndOnSyntheticGame(string file, ProportionMode mode)
+    [InlineData("Seed-san.vrm", ProportionMode.KeepAvatarProportions, true, false)]
+    [InlineData("AliciaSolid_vrm-0.51.vrm", ProportionMode.KeepAvatarProportions, true, false)]
+    [InlineData("AliciaSolid_vrm-0.51.vrm", ProportionMode.KeepAvatarProportions, false, true)]
+    [InlineData("AliciaSolid_vrm-0.51.vrm", ProportionMode.MatchMasonSkeleton, true, false)]
+    public void EndToEndOnSyntheticGame(string file, ProportionMode mode, bool chainedTwists, bool texturesElsewhere)
     {
         var path = Sample(file);
         if (path == null) return;
         var root = TempDir();
         try
         {
-            SyntheticGame.Create(root);
+            SyntheticGame.Create(root, chainedTwists, texturesElsewhere);
             var originals = Directory.GetFiles(Path.Combine(root, "data")).ToDictionary(f => f, File.ReadAllBytes);
             var game = new GameFolder(root);
             var swap = new MasonSwap(game, s => _out.WriteLine(s));
@@ -168,10 +202,10 @@ public class PipelineTests
 
             // ---- read the installed files back exactly like the game would ----
             var humans = Packfile.ReadFile(Path.Combine(root, "data", "humans.vpp_pc"));
-            var str2 = Packfile.Read("mason.str2_pc", humans.Find("mason.str2_pc")!.Data);
+            var str2 = Packfile.Read("rfg_PC.str2_pc", humans.Find("rfg_PC.str2_pc")!.Data);
             Assert.True(str2.Compressed && str2.Condensed);
             var asm = AsmFile.Read("humans.asm_pc", humans.Find("humans.asm_pc")!.Data);
-            Assert.Empty(AsmFile.Verify(asm.FindContainer("mason.str2_pc")!, str2));
+            Assert.Empty(AsmFile.Verify(asm.FindContainer("rfg_PC.str2_pc")!, str2));
 
             var mesh = CharacterMesh.Read("mason.ccmesh_pc", str2.Find("mason.ccmesh_pc")!.Data, str2.Find("mason.gcmesh_pc")!.Data);
             Assert.InRange((int)mesh.NumVertices, 500, 8000);
@@ -205,20 +239,37 @@ public class PipelineTests
             var nearHand = mesh.Vertices.Where(v => Vector3.Distance(v.Position, lh) < 0.06f).ToList();
             _out.WriteLine("near l-hand: " + string.Join(", ", nearHand.GroupBy(v => rig.Bones[space.ToRig(v.B0)].Name).Select(g => $"{g.Key}={g.Count()}")));
             Assert.NotEmpty(nearHand);
-            Assert.True(nearHand.Count(v => Regex.IsMatch(rig.Bones[space.ToRig(v.B0)].Name, "^l-(hand|finger|forearm)")) > nearHand.Count * 0.8);
+            Assert.True(nearHand.Count(v => Regex.IsMatch(rig.Bones[space.ToRig(v.B0)].Name, "^l-(hand|finger|thumb|fore)")) > nearHand.Count * 0.8);
 
             if (mode == ProportionMode.MatchMasonSkeleton)
-                Assert.Equal(SyntheticGame.Rig(SyntheticGame.Skeleton()), str2.Find("mason.rig_pc")!.Data);
+                Assert.Equal(SyntheticGame.Rig(SyntheticGame.MasonSkeleton(chainedTwists)), str2.Find("mason.rig_pc")!.Data);
             else
             {
+                // Twist bones that carry no avatar weight still sit on the avatar's arm, between shoulder and elbow / elbow and wrist.
+                foreach (var side in new[] { "l", "r" })
+                {
+                    Vector3 B(string n) => rig.Find($"{side}-{n}")!.BindPosition;
+                    var mid = (B("upperarmtwist1") + B("foretwist")) / 2;
+                    Assert.True(Vector3.Distance(B("upperarmtwist2"), mid) < Vector3.Distance(B("upperarmtwist1"), B("foretwist")) * 0.25f);
+                    var mid2 = (B("foretwist") + B("hand")) / 2;
+                    Assert.True(Vector3.Distance(B("foretwist1"), mid2) < Vector3.Distance(B("foretwist"), B("hand")) * 0.25f);
+                }
                 // Bones moved to the avatar: still a valid T-pose layout with left on +X and the head above the hips.
                 Assert.True(rig.Find("l-hand")!.BindPosition.X > 0.3f);
                 Assert.True(rig.Find("head")!.BindPosition.Y > rig.Find("pelvis")!.BindPosition.Y + 0.3f);
             }
 
-            // Textures were written into the original frames.
-            var peg = PegFile.Read(str2.Find("mason.cpeg_pc")!.Data);
-            var gpeg = str2.Find("mason.gpeg_pc")!.Data;
+            // Textures were written into the original frames, wherever they are stored.
+            Packfile texHolder = str2;
+            if (texturesElsewhere)
+            {
+                var skins = Packfile.ReadFile(Path.Combine(root, "data", "skins.vpp_pc"));
+                texHolder = Packfile.Read("mason_textures.str2_pc", skins.Find("mason_textures.str2_pc")!.Data);
+                Assert.Empty(AsmFile.Verify(AsmFile.Read("skins.asm_pc", skins.Find("skins.asm_pc")!.Data).FindContainer("mason_textures")!, texHolder));
+            }
+            var pegName = texturesElsewhere ? "mason_body" : "mason";
+            var peg = PegFile.Read(texHolder.Find(pegName + ".cpeg_pc")!.Data);
+            var gpeg = texHolder.Find(pegName + ".gpeg_pc")!.Data;
             Assert.Equal(peg.Textures.Sum(t => (long)t.FrameSize), gpeg.Length);
             Assert.Contains(gpeg, b => b != 0x5A);
 

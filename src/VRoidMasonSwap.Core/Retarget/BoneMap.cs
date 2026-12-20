@@ -128,17 +128,47 @@ public sealed class BoneMap
                         var mm = Regex.Match(i.Core, @"^finger(\d)(\d?)$");
                         if (mm.Success)
                             return int.Parse(mm.Groups[1].Value) == fi && (mm.Groups[2].Value == "" ? 0 : int.Parse(mm.Groups[2].Value)) == si;
-                        var named = Regex.Match(i.Core, @"^(thumb|index|middle|ring|pinky|little)(\d?)$");
+                        var named = Regex.Match(i.Core, @"^(thumb|index|middle|ring|pinky|little)(\d{0,2})$");
                         if (!named.Success) return false;
                         var idx = named.Groups[1].Value switch { "thumb" => 0, "index" => 1, "middle" => 2, "ring" => 3, _ => 4 };
-                        // "index0/1/2" is zero based, "index1/2/3" one based, a bare "index" is the first segment.
+                        // "index0/1/2" is zero based, "index1/2/3" one based, a bare "index" is the first segment,
+                        // "thumb1/thumb11/thumb12" (Mason) uses the second digit as the segment.
+                        var digits = named.Groups[2].Value;
                         var zeroBased = rig.Bones.Any(x => Describe(x).Core == named.Groups[1].Value + "0");
-                        var seg = named.Groups[2].Value == "" ? 0 : int.Parse(named.Groups[2].Value) - (zeroBased ? 0 : 1);
+                        var seg = digits == "" ? 0 : digits.Length == 2 ? digits[1] - '0' : int.Parse(digits) - (zeroBased ? 0 : 1);
                         return idx == fi && seg == si;
                     }, side);
                     found[$"{prefix}{FingerNames[f]}{segs[s]}"] = bone;
                 }
             }
+        }
+
+        // Rigs without plain upper arm / forearm / thigh / calf bones (Mason's arms only have twist bones:
+        // l-upperarmtwist1/2, l-foretwist/1). Use the twist bone nearest the joint as the limb bone.
+        foreach (var (side, prefix) in new[] { (Side.Left, "left"), (Side.Right, "right") })
+        {
+            Vector3? shoulder = found[prefix + "Shoulder"]?.BindPosition;
+            Vector3? hip = (found[prefix + "UpperLeg"] ?? pelvis)?.BindPosition;
+            RigFile.Bone? Twist(string pattern, Vector3? nearTo)
+            {
+                var c = infos.Where(i => i.Side == side && Regex.IsMatch(i.Core, pattern)).Select(i => i.Bone).ToList();
+                if (c.Count == 0) return null;
+                return nearTo is { } p
+                    ? c.OrderBy(b => Vector3.Distance(b.BindPosition, p)).First()
+                    : c.OrderBy(b => Depth(b.Index)).ThenBy(b => b.Name, StringComparer.OrdinalIgnoreCase).First();
+            }
+            if (found[prefix + "UpperArm"] == null)
+                found[prefix + "UpperArm"] = Twist(@"^(upperarm|uparm|arm)(twist|roll)\d*$", shoulder);
+            if (found[prefix + "LowerArm"] == null)
+                found[prefix + "LowerArm"] = Twist(@"^(forearm|fore|lowerarm|elbow)(twist|roll)\d*$", found[prefix + "UpperArm"]?.BindPosition ?? shoulder);
+            if (found[prefix + "UpperLeg"] == null)
+                found[prefix + "UpperLeg"] = Twist(@"^(thigh|upperleg|upleg)(twist|roll)\d*$", hip);
+            if (found[prefix + "LowerLeg"] == null)
+                found[prefix + "LowerLeg"] = Twist(@"^(calf|lowerleg|shin|leg)(twist|roll)\d*$", found[prefix + "UpperLeg"]?.BindPosition);
+            // An upper arm found this way must sit closer to the shoulder than the elbow does.
+            if (found[prefix + "UpperArm"] is { } ua && found[prefix + "LowerArm"] is { } elbow && found[prefix + "Hand"] is { } hand &&
+                Vector3.Distance(ua.BindPosition, hand.BindPosition) <= Vector3.Distance(elbow.BindPosition, hand.BindPosition))
+                found[prefix + "LowerArm"] = null;
         }
 
         // Structural fallbacks.

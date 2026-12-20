@@ -12,7 +12,7 @@ public sealed class SwapOptions
     public ProportionMode Proportions { get; set; } = ProportionMode.KeepAvatarProportions;
     /// <summary>1.0 = exactly Mason's height.</summary>
     public float HeightScale { get; set; } = 1.0f;
-    public int MaxVertices { get; set; } = 20000;
+    public int MaxVertices { get; set; } = 9000;
 }
 
 public sealed class BuildResult
@@ -298,6 +298,47 @@ public sealed class MasonSwap
                         if (wanted.Contains(v.Name, StringComparer.OrdinalIgnoreCase) || wanted.Contains(k, StringComparer.OrdinalIgnoreCase)) textures.TryAdd(k, v);
                 }
             }
+            if (wanted.Any(n => !textures.ContainsKey(n)))
+            {
+                // Still missing: texture packages elsewhere in the game whose names mention Mason or the texture.
+                var bases = wanted.Where(n => !textures.ContainsKey(n)).Select(n => Path.GetFileNameWithoutExtension(n).ToLowerInvariant()).ToList();
+                bool Relevant(string pegName)
+                {
+                    var b = Path.GetFileNameWithoutExtension(pegName).ToLowerInvariant();
+                    return b.Contains("mason") || bases.Any(x => x.StartsWith(b) || b.StartsWith(x));
+                }
+                bool IsPeg(string n) => n.EndsWith(".cpeg_pc", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".cvbm_pc", StringComparison.OrdinalIgnoreCase);
+                foreach (var archive in _game.Archives())
+                {
+                    if (!wanted.Any(n => !textures.ContainsKey(n))) break;
+                    PackfileIndex.Listing listing;
+                    try { listing = ListArchive(archive); } catch { continue; }
+                    if (listing.Items.Any(i => IsPeg(i.Name) && Relevant(i.Name)))
+                        foreach (var (k, v) in CollectTextures(LoadArchive(archive), (archive, null)))
+                            if (wanted.Contains(k, StringComparer.OrdinalIgnoreCase) || wanted.Contains(v.Name, StringComparer.OrdinalIgnoreCase)) textures.TryAdd(k, v);
+                    if (listing.Compressed) continue; // str2 listings of compressed archives would need a full decompress
+                    foreach (var item in listing.Items.Where(i => i.Name.EndsWith(".str2_pc", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        if (archive.Equals(loc.ArchivePath, StringComparison.OrdinalIgnoreCase)) continue; // done above
+                        List<string> inner;
+                        try
+                        {
+                            using var fs = File.OpenRead(_game.OriginalPath(archive));
+                            inner = PackfileIndex.Read(fs, listing.DataBlockOffset + item.Offset).Items.Select(i => i.Name).ToList();
+                        }
+                        catch { continue; }
+                        if (!inner.Any(n => IsPeg(n) && Relevant(n))) continue;
+                        Packfile str;
+                        try { str = Str2For(new Location(archive, item.Name, "")); } catch { continue; }
+                        foreach (var (k, v) in CollectTextures(str, (archive, item.Name)))
+                            if (wanted.Contains(k, StringComparer.OrdinalIgnoreCase) || wanted.Contains(v.Name, StringComparer.OrdinalIgnoreCase)) textures.TryAdd(k, v);
+                    }
+                }
+            }
+            if (preview == null)
+                Log("Mason's textures: " + string.Join(", ", wanted.Select(n => textures.TryGetValue(n, out var t)
+                    ? $"{n} ({t.Texture.Width}x{t.Texture.Height} {t.Texture.Format}, in {Path.GetFileName(t.Owner.archive)}{(t.Owner.str2 != null ? " / " + t.Owner.str2 : "")})"
+                    : $"{n} (not found)")));
             var assembled = MeshAssembler.Assemble(retargeted, vrm, mesh, space, _rig, textures, reference, options.MaxVertices, _log);
             if (preview == null) foreach (var s in assembled.Report) Log(s);
             preview ??= assembled.Preview;

@@ -28,10 +28,10 @@ public sealed class MainForm : Form
 
     private static readonly (string label, int vertices)[] DetailLevels =
     {
-        ("Low (12,000 vertices, safest)", 12000),
-        ("Balanced (20,000 vertices)", 20000),
-        ("High (32,000 vertices)", 32000),
-        ("Maximum (60,000 vertices)", 60000),
+        ("Low (5,000 vertices, safest)", 5000),
+        ("Balanced (9,000 vertices)", 9000),
+        ("High (15,000 vertices)", 15000),
+        ("Maximum (30,000 vertices, may not load)", 30000),
     };
 
     private readonly string _appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VRoidMasonSwap");

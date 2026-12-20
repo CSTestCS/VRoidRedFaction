@@ -33,7 +33,7 @@ To change avatars, simply install another one. The program always starts again f
 | --- | --- |
 | **Keep the avatar's own proportions** (default) | Moves Mason's joints to where the avatar has them, so legs, arms and head keep their VRoid shape. The avatar is scaled to Mason's height. |
 | **Fit the avatar onto Mason's skeleton** | Leaves Mason's skeleton untouched and stretches the avatar onto it. Use this if the default looks wrong in game, for example feet sinking into the ground or floating. |
-| **Detail** | How many vertices the avatar keeps. Higher looks smoother but uses more memory. If the game crashes or the avatar flickers, choose *Low*. |
+| **Detail** | How many vertices the avatar keeps. Mason himself has about 2,700, and VRoid avatars usually have 30,000–60,000. *Balanced* (9,000) is the default. If the game crashes or the avatar is invisible, choose *Low*. |
 | **Height** | 100% means the same height as Mason. |
 
 ## What it changes
@@ -56,6 +56,8 @@ If any check fails, it stops and changes nothing.
 
 - **"Windows did not allow writing to the game folder"**: close Steam and the game, or right-click the exe and
   choose *Run as administrator*.
+- **"Could not identify these bones in Mason's skeleton"**: please send the log. The program now understands Mason's
+  twist-bone arms (`l-upperarmtwist1`, `l-foretwist`, ...), but other unusual bone names may still need adding.
 - **The game crashes on loading a save, or the avatar is invisible**: reinstall with *Detail: Low*. If it still
   fails, click *Restore original Mason* and send the log file (`%APPDATA%\VRoidMasonSwap\last_log.txt`) with a bug report.
 - **Arms or legs bend strangely**: try *Fit the avatar onto Mason's skeleton*.
