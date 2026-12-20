@@ -210,7 +210,9 @@ public class PipelineTests
             var mesh = CharacterMesh.Read("mason.ccmesh_pc", str2.Find("mason.ccmesh_pc")!.Data, str2.Find("mason.gcmesh_pc")!.Data);
             Assert.InRange((int)mesh.NumVertices, 500, 8000);
             Assert.True(mesh.IsStrip);
-            var rig = RigFile.Read("mason.rig_pc", str2.Find("mason.rig_pc")!.Data);
+            var misc = Packfile.ReadFile(Path.Combine(root, "data", "misc.vpp_pc"));
+            Assert.Null(misc.SelfCheck());
+            var rig = RigFile.Read("mason.rig_pc", misc.Find("mason.rig_pc")!.Data);
             Assert.True(rig.BindPoseConsistencyError() < 1e-4f);
             var space = BoneSpace.Detect(mesh, rig);
 
@@ -242,7 +244,7 @@ public class PipelineTests
             Assert.True(nearHand.Count(v => Regex.IsMatch(rig.Bones[space.ToRig(v.B0)].Name, "^l-(hand|finger|thumb|fore)")) > nearHand.Count * 0.8);
 
             if (mode == ProportionMode.MatchMasonSkeleton)
-                Assert.Equal(SyntheticGame.Rig(SyntheticGame.MasonSkeleton(chainedTwists)), str2.Find("mason.rig_pc")!.Data);
+                Assert.Equal(SyntheticGame.Rig(SyntheticGame.MasonSkeleton(chainedTwists)), misc.Find("mason.rig_pc")!.Data);
             else
             {
                 // Twist bones that carry no avatar weight still sit on the avatar's arm, between shoulder and elbow / elbow and wrist.
@@ -273,7 +275,9 @@ public class PipelineTests
             Assert.Equal(peg.Textures.Sum(t => (long)t.FrameSize), gpeg.Length);
             Assert.Contains(gpeg, b => b != 0x5A);
 
+            Assert.DoesNotContain("mason_head", Encoding.Latin1.GetString(misc.Find("character.xtbl")!.Data));
             var table = Packfile.ReadFile(Path.Combine(root, "data", "table.vpp_pc"));
+            Assert.Null(table.SelfCheck());
             var xml = Encoding.Latin1.GetString(table.Find("character.xtbl")!.Data);
             Assert.DoesNotContain("mason_head", xml);
             Assert.Contains("base_hires_head", xml);

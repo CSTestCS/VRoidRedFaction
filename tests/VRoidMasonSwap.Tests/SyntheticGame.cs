@@ -437,7 +437,8 @@ public static class SyntheticGame
         var (mc, mg) = Mesh(bones, "mason_body_d.tga", "mason_body_n.tga");
         var rig = Rig(bones);
         var (pc, pg) = Peg(("mason_body_d.tga", 256, 400), ("mason_body_n.tga", 128, 402));
-        var meshEntries = new List<PackEntry> { new("mason.ccmesh_pc", mc), new("mason.rig_pc", rig) };
+        // As in the game: the skeleton lives in misc.vpp_pc (a "compressed" archive), not next to the mesh.
+        var meshEntries = new List<PackEntry> { new("mason.ccmesh_pc", mc) };
         if (!texturesElsewhere) meshEntries.Add(new("mason.cpeg_pc", pc));
         meshEntries.Add(new("mason.gcmesh_pc", mg));
         if (!texturesElsewhere) meshEntries.Add(new("mason.gpeg_pc", pg));
@@ -457,10 +458,71 @@ public static class SyntheticGame
                 new PackEntry("skins.asm_pc", texAsm), new PackEntry("mason_textures.str2_pc", texStr2Bytes),
             }, compacted: false));
         }
+        File.WriteAllBytes(Path.Combine(root, "data", "misc.vpp_pc"), CompressedArchive.Build(new[]
+        {
+            new PackEntry("anims.xtbl", Encoding.ASCII.GetBytes(new string('a', 5000))), new PackEntry("mason.rig_pc", rig),
+            new PackEntry("character.xtbl", Encoding.Latin1.GetBytes(CharacterXtbl)), new PackEntry("weapons.xtbl", new byte[7000]),
+        }, offsetsAreCompressedPositions: true, lengthRule: 0, trailingPad: false));
         File.WriteAllBytes(Path.Combine(root, "data", "table.vpp_pc"), Pack("table.vpp_pc", new[]
         {
             new PackEntry("character.xtbl", Encoding.Latin1.GetBytes(CharacterXtbl)),
         }, compacted: true, alignment: 64));
         File.WriteAllBytes(Path.Combine(root, "data", "unrelated.vpp_pc"), Pack("unrelated.vpp_pc", new[] { new PackEntry("a.txt", new byte[100]) }, compacted: false));
+    }
+}
+
+public static class CompressedArchive
+{
+    /// <summary>
+    /// A compressed (not condensed) packfile: each entry its own zlib stream, padded to 2048 in the file.
+    /// The offset / length conventions are parameters because no vanilla sample of this mode was available.
+    /// </summary>
+    public static byte[] Build(IReadOnlyList<SyntheticGame.PackEntry> entries, bool offsetsAreCompressedPositions, int lengthRule, bool trailingPad)
+    {
+        var header = new byte[2048];
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 0, VRoidMasonSwap.Core.Formats.Packfile.Signature);
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 4, 3);
+        header[332] = 1;
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 340, (uint)entries.Count);
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 348, (uint)(entries.Count * 28));
+        var names = new MemoryStream();
+        var nameOffsets = new List<int>();
+        foreach (var e in entries) { nameOffsets.Add((int)names.Length); names.Write(System.Text.Encoding.ASCII.GetBytes(e.Name + "\0")); }
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 352, (uint)names.Length);
+        var namesOffset = VRoidMasonSwap.Core.IO.Bin.Align(2048 + entries.Count * 28, 2048);
+        var dataOffset = VRoidMasonSwap.Core.IO.Bin.Align(namesOffset + (int)names.Length, 2048);
+        var entryBlock = new byte[entries.Count * 28];
+        var data = new MemoryStream();
+        long uncompressed = 0, sizeSum = 0, padded2048 = 0;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var ms = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(entries[i].Data);
+            var comp = ms.ToArray();
+            var pos = data.Length;
+            data.Write(comp);
+            if (i < entries.Count - 1 || trailingPad) while (data.Length % 2048 != 0) data.WriteByte(0);
+            var o = i * 28;
+            VRoidMasonSwap.Core.IO.Bin.W32(entryBlock, o, (uint)nameOffsets[i]);
+            VRoidMasonSwap.Core.IO.Bin.W32(entryBlock, o + 8, (uint)(offsetsAreCompressedPositions ? pos : uncompressed));
+            VRoidMasonSwap.Core.IO.Bin.W32(entryBlock, o + 12, (uint)(i * 31));
+            VRoidMasonSwap.Core.IO.Bin.W32(entryBlock, o + 16, (uint)entries[i].Data.Length);
+            VRoidMasonSwap.Core.IO.Bin.W32(entryBlock, o + 20, (uint)comp.Length);
+            sizeSum += entries[i].Data.Length;
+            var end = uncompressed + entries[i].Data.Length;
+            uncompressed = i < entries.Count - 1 ? VRoidMasonSwap.Core.IO.Bin.Align(end, 2048) : end;
+            padded2048 = uncompressed;
+        }
+        long lenData = lengthRule switch { 1 => sizeSum, 2 => data.Length, _ => uncompressed };
+        _ = padded2048;
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 356, (uint)lenData);
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 360, (uint)data.Length);
+        var file = new byte[dataOffset + data.Length];
+        VRoidMasonSwap.Core.IO.Bin.W32(header, 344, (uint)file.Length);
+        header.CopyTo(file, 0);
+        entryBlock.CopyTo(file, 2048);
+        names.ToArray().CopyTo(file, namesOffset);
+        data.ToArray().CopyTo(file, dataOffset);
+        return file;
     }
 }

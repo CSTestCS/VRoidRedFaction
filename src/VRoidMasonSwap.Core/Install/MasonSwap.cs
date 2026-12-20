@@ -51,6 +51,9 @@ public sealed class MasonSwap
 
     public List<string> Findings { get; } = new();
 
+    /// <summary>Archives this tool cannot rewrite byte-exactly; they are never written.</summary>
+    private readonly HashSet<string> _unwritable = new(StringComparer.OrdinalIgnoreCase);
+
     public MasonSwap(GameFolder game, Action<string> log)
     {
         _game = game;
@@ -106,6 +109,25 @@ public sealed class MasonSwap
                     throw new InvalidOperationException($"The streaming table {asm.Name} does not match {loc.Str2Name}: {string.Join("; ", issues)}. Nothing was changed.");
             }
         }
+        // Every compressed archive (and str2 container) we may rewrite must re-encode to exactly the game's bytes.
+        // Uncompressed archives are plain copies and are covered by the format tests.
+        foreach (var archive in _meshLocations.Concat(_rigLocations).Select(l => l.ArchivePath).Concat(_tableArchives).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!ListArchive(archive).Compressed) continue;
+            var archiveProblem = LoadArchive(archive).SelfCheck();
+            if (archiveProblem == null) { Findings.Add($"Self-check passed: {Path.GetFileName(archive)} re-encodes identically ({LoadArchive(archive).LayoutDescription})."); continue; }
+            _unwritable.Add(archive);
+            Findings.Add("Self-check FAILED, this archive will not be changed: " + archiveProblem);
+        }
+        foreach (var loc in _meshLocations.Concat(_rigLocations).Where(l => l.Str2Name != null).DistinctBy(l => (l.ArchivePath, l.Str2Name)))
+        {
+            var str2Problem = LoadStr2(loc).SelfCheck();
+            if (str2Problem != null) throw new InvalidOperationException("Self-check failed: " + str2Problem + ". Nothing was changed.");
+        }
+        if (_meshLocations.Any(l => _unwritable.Contains(l.ArchivePath)))
+            throw new InvalidOperationException("The archive holding Mason's mesh cannot be rewritten safely (see the self-check above). Nothing was changed.");
+        if (_tableArchives.All(_unwritable.Contains))
+            throw new InvalidOperationException("No archive holding character.xtbl can be rewritten safely (see the self-check above). Nothing was changed.");
         foreach (var f in Findings) _log(f);
     }
 
@@ -248,6 +270,11 @@ public sealed class MasonSwap
         foreach (var s in map.Report) Log(s);
 
         var mode = options.Proportions;
+        if (mode == ProportionMode.KeepAvatarProportions && _rigLocations.Any(l => _unwritable.Contains(l.ArchivePath)))
+        {
+            Log("Mason's skeleton is in an archive that cannot be rewritten safely; using \"fit to Mason's skeleton\" instead.");
+            mode = ProportionMode.MatchMasonSkeleton;
+        }
         var height = _mesh.Vertices.Max(v => v.Position.Length());
         if (mode == ProportionMode.KeepAvatarProportions && _rig.BindPoseConsistencyError() > MathF.Max(1e-3f, height * 1e-3f))
         {
@@ -408,6 +435,7 @@ public sealed class MasonSwap
         // ---- character table: no separate head, no coat ----
         foreach (var archive in _tableArchives)
         {
+            if (_unwritable.Contains(archive)) { Log($"{Path.GetFileName(archive)}: left unchanged (failed the self-check)."); continue; }
             var entry = LoadArchive(archive).Find("character.xtbl")!;
             var xml = Encoding.Latin1.GetString(entry.Data);
             var patched = XtblPatcher.PatchCharacterTable(xml, _bodyMeshXtblName);
@@ -417,6 +445,8 @@ public sealed class MasonSwap
             Log($"{Path.GetFileName(archive)}: " + string.Join("; ", patched.Changes.Distinct()));
         }
 
+        if (dirtyArchives.FirstOrDefault(_unwritable.Contains) is { } bad)
+            throw new InvalidOperationException($"Internal check failed: {Path.GetFileName(bad)} would have been rewritten although it failed the self-check. Nothing was changed.");
         foreach (var archive in dirtyArchives)
         {
             var pack = LoadArchive(archive);

@@ -67,6 +67,43 @@ public class FormatTests(ITestOutputHelper output)
         output.WriteLine($"{file}: original {new FileInfo(path).Length} bytes, rewritten {bytes.Length} bytes");
     }
 
+    [Theory]
+    [InlineData(false, 0, false)]
+    [InlineData(true, 0, false)]
+    [InlineData(true, 1, false)]
+    [InlineData(false, 1, true)]
+    [InlineData(true, 2, true)]
+    [InlineData(false, 2, false)]
+    public void CompressedArchiveFollowsItsOwnConventions(bool compressedOffsets, int lengthRule, bool trailingPad)
+    {
+        var rnd = new Random(1);
+        var entries = Enumerable.Range(0, 6).Select(i =>
+        {
+            var d = new byte[1000 + i * 3000];
+            for (var k = 0; k < d.Length; k++) d[k] = (byte)(k % 7 == 0 ? rnd.Next(256) : i);
+            return new SyntheticGame.PackEntry($"file{i}.xtbl", d);
+        }).ToList();
+        var bytes = CompressedArchive.Build(entries, compressedOffsets, lengthRule, trailingPad);
+        var vpp = Packfile.Read("misc.vpp_pc", bytes);
+        Assert.True(vpp.Compressed && !vpp.Condensed);
+        Assert.Null(vpp.SelfCheck());
+
+        // Change two entries (one grows past a 2048 boundary) and rewrite.
+        vpp.Entries[1].Replace(new byte[20000]);
+        vpp.Entries[4].Replace("<root/>"u8.ToArray());
+        var rewritten = vpp.Write();
+        var again = Packfile.Read("misc.vpp_pc", rewritten);
+        Assert.Equal(new byte[20000], again.Entries[1].Data);
+        Assert.Equal(entries[5].Data, again.Entries[5].Data);
+        Assert.Null(again.SelfCheck());
+        // Same conventions as the original, rebuilt from scratch with the new contents.
+        var expected = CompressedArchive.Build(again.Entries.Select(e => new SyntheticGame.PackEntry(e.Name, e.Data)).ToList(), compressedOffsets, lengthRule, trailingPad);
+        for (var i = 0; i < entries.Count; i++)
+            if (i != 1 && i != 4) Assert.Equal(BitConverter.ToUInt32(expected, 2048 + i * 28 + 8), BitConverter.ToUInt32(rewritten, 2048 + i * 28 + 8));
+        Assert.Equal(BitConverter.ToUInt32(expected, 356), BitConverter.ToUInt32(rewritten, 356));
+        Assert.Equal(rewritten.Length % 2048 == 0, trailingPad || rewritten.Length % 2048 == 0);
+    }
+
     [Fact]
     public void ReplacedEntryChangesSizeAndAsmFollows()
     {

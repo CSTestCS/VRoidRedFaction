@@ -69,6 +69,19 @@ public sealed class Packfile
     /// <summary>Alignment between entries in the (uncompressed) data stream, detected from the original file.</summary>
     public int Alignment { get; private set; }
 
+    /// <summary>What a compressed (not condensed) archive stores in each entry's data offset.</summary>
+    private enum OffsetRule { UncompressedAligned, CompressedPosition }
+    /// <summary>What a compressed (not condensed) archive stores in the header's data length.</summary>
+    private enum LengthRule { UncompressedAligned, SumOfSizes, CompressedTotal, SumOfSizesPadded2048, FileDataLength }
+    private OffsetRule _offsetRule = OffsetRule.UncompressedAligned;
+    private bool _trailingPad;            // compressed archives: file padded to 2048 after the last entry
+    private bool _compressedTotalPadded;  // ...and the header's compressed size includes that padding
+    private LengthRule _lengthRule = LengthRule.UncompressedAligned;
+    private byte[] _original = Array.Empty<byte>();
+
+    /// <summary>How a compressed archive's offset and length fields were interpreted (for diagnostics).</summary>
+    public string LayoutDescription => Compressed && !Condensed ? $"offsets={_offsetRule}, length={_lengthRule}, alignment={Alignment}, trailing pad={_trailingPad}/{_compressedTotalPadded}" : $"alignment={Alignment}";
+
     private byte[] _headerBlock = Array.Empty<byte>();
     private byte[] _entryBlock = Array.Empty<byte>();
     private byte[] _nameBlock = Array.Empty<byte>();
@@ -103,6 +116,7 @@ public sealed class Packfile
         HeaderCompressedDataSize = Bin.U32(b, 360);
         Bin.Require(lenEntries == numEntries * EntrySize, $"{Name}: unexpected entry table size");
 
+        _original = b;
         _headerBlock = b[..HeaderSize];
         var entriesOffset = HeaderSize;
         var namesOffset = (int)Bin.Align(entriesOffset + lenEntries, 2048);
@@ -153,9 +167,11 @@ public sealed class Packfile
         {
             // Every entry is its own zlib stream, entries padded to the alignment in the file.
             long pos = DataBlockOffset;
+            var positions = new long[numEntries];
             for (var i = 0; i < numEntries; i++)
             {
                 var e = Entries[i];
+                positions[i] = pos - DataBlockOffset;
                 var compLen = (int)e.OriginalCompressedSize;
                 var compBytes = b.AsSpan((int)pos, compLen).ToArray();
                 if (i == 0 && compLen >= 2) _compressionLevelHint = ZlibLevelFromHeader(compBytes[1]);
@@ -164,6 +180,22 @@ public sealed class Packfile
                 e.SetLoader(() => Inflate(compBytes, 0, compBytes.Length, len));
                 pos = Bin.Align(pos + compLen, 2048);
             }
+            // Learn how this archive fills its offset and length fields, so a rewrite follows the same rules.
+            if (Entries.Select((e, i) => e.OriginalOffset == positions[i]).All(x => x)) _offsetRule = OffsetRule.CompressedPosition;
+            var lastEnd = positions[^1] + Entries[^1].OriginalCompressedSize;
+            var candidates = new (LengthRule rule, long value)[]
+            {
+                (LengthRule.UncompressedAligned, UncompressedLayout(sizes, Alignment)),
+                (LengthRule.SumOfSizes, sizes.Sum()),
+                (LengthRule.CompressedTotal, lastEnd),
+                (LengthRule.SumOfSizesPadded2048, UncompressedLayout(sizes, 2048)),
+                (LengthRule.FileDataLength, b.Length - DataBlockOffset),
+            };
+            foreach (var (rule, value) in candidates)
+                if ((uint)value == lenData) { _lengthRule = rule; break; }
+            var unpaddedEnd = DataBlockOffset + lastEnd;
+            _trailingPad = b.Length > unpaddedEnd && b.Length == Bin.Align(unpaddedEnd, 2048);
+            _compressedTotalPadded = _trailingPad && HeaderCompressedDataSize == (uint)(b.Length - DataBlockOffset);
         }
         else
         {
@@ -176,6 +208,17 @@ public sealed class Packfile
                 Entries[i].SetLoader(() => b.AsSpan((int)s, len).ToArray());
             }
         }
+    }
+
+    private static long UncompressedLayout(long[] sizes, int alignment)
+    {
+        long offset = 0;
+        for (var i = 0; i < sizes.Length; i++)
+        {
+            var end = offset + sizes[i];
+            offset = i < sizes.Length - 1 ? Bin.Align(end, alignment) : end;
+        }
+        return offset;
     }
 
     private static int DetectAlignment(long[] offsets, long[] sizes)
@@ -259,7 +302,8 @@ public sealed class Packfile
         else if (numEntries > 0 && Compressed)
         {
             long offset = 0;
-            uint compSum = 0;
+            long sizeSum = 0;
+            var sizes = new long[numEntries];
             for (var i = 0; i < numEntries; i++)
             {
                 var e = Entries[i];
@@ -271,16 +315,33 @@ public sealed class Packfile
                     using (var z = new ZLibStream(ms, Level, leaveOpen: true)) z.Write(e.Data);
                     comp = ms.ToArray();
                 }
+                var compPos = output.Position - dataOffset;
                 output.Write(comp);
                 var pad = Bin.Align(output.Position, 2048) - output.Position;
                 if (i < numEntries - 1) output.Write(new byte[pad]);
-                PatchEntry(entries, i, offset, e.Data.Length, (uint)comp.Length);
-                compSum += (uint)comp.Length + (uint)(i < numEntries - 1 ? pad : 0);
+                PatchEntry(entries, i, _offsetRule == OffsetRule.CompressedPosition ? compPos : offset, e.Data.Length, (uint)comp.Length);
+                sizes[i] = e.Data.Length;
+                sizeSum += e.Data.Length;
                 var end = offset + e.Data.Length;
                 offset = i < numEntries - 1 ? Bin.Align(end, Alignment) : end;
             }
-            uncompressedTotal = offset;
-            compressedTotal = compSum;
+            var compTotal = output.Position - dataOffset;
+            var unpaddedTotal = compTotal;
+            if (_trailingPad)
+            {
+                output.Write(new byte[Bin.Align(output.Position, 2048) - output.Position]);
+                if (_compressedTotalPadded) compTotal = output.Position - dataOffset;
+            }
+            var fileDataLength = output.Position - dataOffset;
+            uncompressedTotal = _lengthRule switch
+            {
+                LengthRule.SumOfSizes => sizeSum,
+                LengthRule.CompressedTotal => unpaddedTotal,
+                LengthRule.FileDataLength => fileDataLength,
+                LengthRule.SumOfSizesPadded2048 => UncompressedLayout(sizes, 2048),
+                _ => offset,
+            };
+            compressedTotal = (uint)compTotal;
         }
         else if (numEntries > 0)
         {
@@ -308,6 +369,39 @@ public sealed class Packfile
         output.Position = namesOffset;
         output.Write(_nameBlock);
         return output.ToArray();
+    }
+
+    /// <summary>
+    /// Re-encode the archive exactly as read (no changes) and compare with the original file. Returns null when
+    /// they are byte for byte identical, which proves the writer follows this archive's layout; otherwise a
+    /// description of the first differences.
+    /// </summary>
+    public string? SelfCheck()
+    {
+        var fresh = Read(Name, _original);
+        var bytes = fresh.Write();
+        if (bytes.AsSpan().SequenceEqual(_original)) return null;
+        var notes = new List<string> { $"{Name}: re-encoding the unmodified archive differs ({(Compressed ? Condensed ? "compacted" : "compressed" : "uncompressed")}, {fresh.LayoutDescription}, {_original.Length} -> {bytes.Length} bytes)" };
+        foreach (var o in new[] { 336, 340, 344, 348, 352, 356, 360 })
+            if (bytes.Length >= 2048 && Bin.U32(_original, o) != Bin.U32(bytes, o)) notes.Add($"header@{o}: {Bin.U32(_original, o)} vs {Bin.U32(bytes, o)}");
+        var shown = 0;
+        for (var i = 0; i < Entries.Count && shown < 8; i++)
+            for (var f = 0; f < EntrySize; f += 4)
+            {
+                var a = Bin.U32(_original, HeaderSize + i * EntrySize + f);
+                var c = Bin.U32(bytes, HeaderSize + i * EntrySize + f);
+                if (a != c) { notes.Add($"entry {i} ({Entries[i].Name}) field@{f}: {a} vs {c}"); shown++; }
+            }
+        if (shown == 0)
+        {
+            var len = Math.Min(bytes.Length, _original.Length);
+            var at = 0;
+            while (at < len && bytes[at] == _original[at]) at++;
+            notes.Add($"first differing byte at {at}");
+        }
+        for (var i = 0; i < Math.Min(3, Entries.Count); i++)
+            notes.Add($"entry {i}: offset {Bin.U32(_original, HeaderSize + i * EntrySize + 8)}, size {Bin.U32(_original, HeaderSize + i * EntrySize + 16)}, compressed {Bin.U32(_original, HeaderSize + i * EntrySize + 20)}");
+        return string.Join("; ", notes);
     }
 
     private static void PatchEntry(byte[] entries, int i, long offset, int size, uint compressedSize)
