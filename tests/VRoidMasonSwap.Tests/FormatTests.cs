@@ -60,6 +60,10 @@ public class FormatTests(ITestOutputHelper output)
         Assert.Equal(bytes.Length - again.DataBlockOffset, again.HeaderCompressedDataSize);
         // vanilla layout: the stream ends with a sync flush marker, no final block
         Assert.Equal(new byte[] { 0, 0, 0xFF, 0xFF }, bytes[^4..]);
+        // Per-entry compressed sizes add up to the header's total (the first entry includes the zlib header),
+        // and an unmodified archive comes out byte for byte identical to the game's file.
+        Assert.Equal(again.HeaderCompressedDataSize, (uint)Enumerable.Range(0, again.Entries.Count).Sum(i => (long)BitConverter.ToUInt32(bytes, 2048 + i * 28 + 20)));
+        Assert.Equal(File.ReadAllBytes(path), bytes);
         output.WriteLine($"{file}: original {new FileInfo(path).Length} bytes, rewritten {bytes.Length} bytes");
     }
 

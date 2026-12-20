@@ -125,8 +125,8 @@ public sealed class GameFolder
 
     /// <summary>
     /// Path to read the unmodified version of an archive from. When the mod is installed, that is the backup,
-    /// unless the live file has been replaced since (Steam update / "verify integrity"), in which case the
-    /// live file is the new original.
+    /// unless the live file is byte for byte the original again (restored, or repaired by Steam). A file that
+    /// matches neither is never trusted as an original, so a backup is never overwritten by modded data.
     /// </summary>
     public string OriginalPath(string archivePath)
     {
@@ -136,9 +136,9 @@ public sealed class GameFolder
         if (m.Files.TryGetValue(name, out var hashes) && File.Exists(backup))
         {
             var live = Hash(archivePath);
-            if (live == hashes[1]) return backup; // our modded file is in place: original is the backup
-            if (live == hashes[0]) return archivePath; // already back to original
-            return archivePath; // replaced by Steam since: the live file is the newest original
+            if (live == hashes[0]) return archivePath; // back to the original (restored, or Steam repaired it)
+            // Our modded file, or something we do not recognise: the backup is the only copy known to be original.
+            return backup;
         }
         return archivePath;
     }
@@ -202,13 +202,14 @@ public sealed class GameFolder
             var target = Path.Combine(DataDir, name);
             if (!File.Exists(backup)) { log($"Backup of {name} is missing; use Steam's \"Verify integrity of game files\" to repair it."); continue; }
             var live = File.Exists(target) ? Hash(target) : "";
-            if (live == m.Files[name][1] || live == "")
+            if (live == m.Files[name][0]) log($"{name} is already the original.");
+            else
             {
+                if (live != m.Files[name][1] && live != "") log($"{name} was changed by something else since the install; putting the original back anyway.");
                 log($"Restoring {name}");
                 File.Copy(backup, target + ".vroidtmp", true);
                 File.Move(target + ".vroidtmp", target, true);
             }
-            else log($"{name} was changed by something else since the install (e.g. a Steam update); leaving it as is.");
             File.Delete(backup);
             m.Files.Remove(name);
         }

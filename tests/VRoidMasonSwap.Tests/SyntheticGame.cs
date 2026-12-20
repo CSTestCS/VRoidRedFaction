@@ -343,7 +343,7 @@ public static class SyntheticGame
             using var deflate = new DeflateStream(block, CompressionLevel.SmallestSize, leaveOpen: true);
             for (var i = 0; i < entries.Count; i++)
             {
-                var before = block.Length;
+                var before = i == 0 ? 0 : block.Length; // first entry includes the zlib header
                 deflate.Write(entries[i].Data);
                 var end = offset + entries[i].Data.Length;
                 var next = i < entries.Count - 1 ? Bin.Align(end, alignment) : end;

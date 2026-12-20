@@ -237,7 +237,8 @@ public sealed class Packfile
                 for (var i = 0; i < numEntries; i++)
                 {
                     var e = Entries[i];
-                    var before = block.Length;
+                    // The game counts the 2-byte zlib header as part of the first entry's compressed size.
+                    var before = i == 0 ? 0 : block.Length;
                     var data = e.Data;
                     deflate.Write(data);
                     var end = offset + data.Length;

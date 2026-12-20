@@ -388,6 +388,7 @@ public sealed class MasonSwap
             foreach (var e in str2.Entries)
                 if (!reread.Find(e.Name)!.Data.AsSpan().SequenceEqual(e.Data))
                     throw new InvalidOperationException($"Internal check failed: {e.Name} did not survive repacking.");
+            var oldStr2Size = LoadArchive(loc.ArchivePath).Find(loc.Str2Name!)!.Data.Length;
             LoadArchive(loc.ArchivePath).Find(loc.Str2Name!)!.Replace(bytes);
             dirtyArchives.Add(loc.ArchivePath);
 
@@ -401,7 +402,7 @@ public sealed class MasonSwap
                 dirtyArchives.Add(asmArchive);
                 asmCount++;
             }
-            Log($"Repacked {loc.Str2Name} ({bytes.Length:N0} bytes) and updated {asmCount} streaming table(s).");
+            Log($"Repacked {loc.Str2Name} ({oldStr2Size:N0} -> {bytes.Length:N0} bytes) and updated {asmCount} streaming table(s).");
         }
 
         // ---- character table: no separate head, no coat ----
@@ -418,8 +419,10 @@ public sealed class MasonSwap
 
         foreach (var archive in dirtyArchives)
         {
-            _log($"Packing {Path.GetFileName(archive)}...");
-            var bytes = LoadArchive(archive).Write();
+            var pack = LoadArchive(archive);
+            var bytes = pack.Write();
+            Log($"Packed {Path.GetFileName(archive)} ({(pack.Compressed ? pack.Condensed ? "compacted" : "compressed" : "uncompressed")}, " +
+                $"{new FileInfo(_game.OriginalPath(archive)).Length:N0} -> {bytes.Length:N0} bytes, changed: {string.Join(", ", pack.Entries.Where(e => e.Modified).Select(e => e.Name))}).");
             var check = Packfile.Read(Path.GetFileName(archive), bytes);
             if (check.Entries.Count != LoadArchive(archive).Entries.Count) throw new InvalidOperationException($"Internal check failed repacking {archive}.");
             files[archive] = bytes;

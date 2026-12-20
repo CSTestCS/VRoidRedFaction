@@ -284,9 +284,16 @@ public class PipelineTests
             foreach (var (f, bytes) in originals) Assert.Equal(bytes, File.ReadAllBytes(f));
 
             // Installing twice works from the originals (backup is reused, not overwritten by our files).
-            var swap2 = new MasonSwap(game, _ => { });
+            var log2 = new List<string>();
+            var swap2 = new MasonSwap(game, log2.Add);
             swap2.Analyze();
             swap2.Install(swap2.Build(vrm, new SwapOptions { Proportions = mode, MaxVertices = 4000 }));
+            var log3 = new List<string>();
+            var swap2b = new MasonSwap(game, log3.Add);
+            swap2b.Analyze();
+            swap2b.Install(swap2b.Build(vrm, new SwapOptions { Proportions = mode, MaxVertices = 5000 }));
+            // Re-installing over our own install must keep the original backups.
+            Assert.DoesNotContain(log3, l => l.StartsWith("Backing up"));
             var swap3 = new MasonSwap(game, _ => { });
             swap3.Analyze(); // analyses the backed-up originals, not the installed avatar
             swap3.Install(swap3.Build(vrm, new SwapOptions { Proportions = mode, MaxVertices = 6000 }));
