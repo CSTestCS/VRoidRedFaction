@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{D3FCCDC5-9CFD-4AF4-8B0A-7D9DAED279B1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VRoidMasonSwap.Core", "src\VRoidMasonSwap.Core\VRoidMasonSwap.Core.csproj", "{B9541313-9AFA-4847-B15F-D211A44077D7}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{65AB14EA-9955-43C7-89DD-0968F388F57A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VRoidMasonSwap.Tests", "tests\VRoidMasonSwap.Tests\VRoidMasonSwap.Tests.csproj", "{F479756B-32E4-4CDA-9ED2-D87962C92F34}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B9541313-9AFA-4847-B15F-D211A44077D7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B9541313-9AFA-4847-B15F-D211A44077D7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B9541313-9AFA-4847-B15F-D211A44077D7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B9541313-9AFA-4847-B15F-D211A44077D7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F479756B-32E4-4CDA-9ED2-D87962C92F34}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F479756B-32E4-4CDA-9ED2-D87962C92F34}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F479756B-32E4-4CDA-9ED2-D87962C92F34}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F479756B-32E4-4CDA-9ED2-D87962C92F34}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{B9541313-9AFA-4847-B15F-D211A44077D7} = {D3FCCDC5-9CFD-4AF4-8B0A-7D9DAED279B1}
+		{F479756B-32E4-4CDA-9ED2-D87962C92F34} = {65AB14EA-9955-43C7-89DD-0968F388F57A}
+	EndGlobalSection
+EndGlobal

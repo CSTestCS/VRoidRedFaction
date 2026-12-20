@@ -1,0 +1,152 @@
+using System.Text;
+using VRoidMasonSwap.Core.Formats;
+using Xunit.Abstractions;
+
+namespace VRoidMasonSwap.Tests;
+
+/// <summary>
+/// Tests against genuine game files. Game data is not stored in this repository: point the
+/// RFG_SAMPLES environment variable at a folder with the sample files (the RFGM.Formats test
+/// suite ships them). Tests are skipped when the files are missing.
+/// </summary>
+public class FormatTests(ITestOutputHelper output)
+{
+    internal static string? Sample(string name)
+    {
+        var dir = Environment.GetEnvironmentVariable("RFG_SAMPLES");
+        if (string.IsNullOrEmpty(dir)) return null;
+        var p = Path.Combine(dir, name);
+        return File.Exists(p) ? p : null;
+    }
+
+    [Theory]
+    [InlineData("cloth_sim.vpp_pc")]
+    [InlineData("dlcp01_activities.vpp_pc")]
+    public void NormalPackfileRoundTripsByteForByte(string file)
+    {
+        var path = Sample(file);
+        if (path == null) return;
+        var original = File.ReadAllBytes(path);
+        var vpp = Packfile.Read(file, original);
+        Assert.False(vpp.Compressed);
+        Assert.Equal(2048, vpp.Alignment);
+        foreach (var e in vpp.Entries) _ = e.Data;
+        var rewritten = vpp.Write();
+        Assert.Equal(original, rewritten);
+    }
+
+    [Theory]
+    [InlineData("table.vpp_pc", 64)]
+    [InlineData("xray_effect.str2_pc", 1)]
+    public void CompactedPackfileRoundTripsContent(string file, int alignment)
+    {
+        var path = Sample(file);
+        if (path == null) return;
+        var original = Packfile.ReadFile(path);
+        Assert.True(original.Compressed && original.Condensed);
+        Assert.Equal(alignment, original.Alignment);
+        var data = original.Entries.Select(e => e.Data).ToList();
+
+        var bytes = original.Write();
+        var again = Packfile.Read(file, bytes);
+        Assert.Equal(original.Entries.Count, again.Entries.Count);
+        for (var i = 0; i < data.Count; i++)
+        {
+            Assert.Equal(original.Entries[i].Name, again.Entries[i].Name);
+            Assert.Equal(data[i], again.Entries[i].Data);
+        }
+        Assert.Equal(original.DataBlockOffset, again.DataBlockOffset);
+        // header compressed size equals the data block length, like the vanilla files
+        Assert.Equal(bytes.Length - again.DataBlockOffset, again.HeaderCompressedDataSize);
+        // vanilla layout: the stream ends with a sync flush marker, no final block
+        Assert.Equal(new byte[] { 0, 0, 0xFF, 0xFF }, bytes[^4..]);
+        output.WriteLine($"{file}: original {new FileInfo(path).Length} bytes, rewritten {bytes.Length} bytes");
+    }
+
+    [Fact]
+    public void ReplacedEntryChangesSizeAndAsmFollows()
+    {
+        var path = Sample("dlcp01_activities.vpp_pc");
+        if (path == null) return;
+        var vpp = Packfile.ReadFile(path);
+        var asmEntry = vpp.Entries.Single(e => e.Name.EndsWith(".asm_pc"));
+        var asm = AsmFile.Read(asmEntry.Name, asmEntry.Data);
+        Assert.Equal(8, asm.Containers.Count);
+
+        // The game's own asm agrees with every str2 in the archive.
+        foreach (var c in asm.Containers)
+        {
+            var str2 = Packfile.Read(c.Name + ".str2_pc", vpp.Find(c.Name + ".str2_pc")!.Data);
+            Assert.Empty(AsmFile.Verify(c, str2));
+        }
+
+        // Grow a file inside one str2, then update the asm and check it agrees again.
+        var container = asm.Containers[0];
+        var strEntry = vpp.Find(container.Name + ".str2_pc")!;
+        var str = Packfile.Read(strEntry.Name, strEntry.Data);
+        var inner = str.Entries[0];
+        var bigger = inner.Data.Concat(Enumerable.Range(0, 5000).Select(i => (byte)(i * 7))).ToArray();
+        inner.Replace(bigger);
+        var newStrBytes = str.Write();
+        asm.UpdateContainer(container, str, newStrBytes);
+        var reparsedStr = Packfile.Read(strEntry.Name, newStrBytes);
+        Assert.Empty(AsmFile.Verify(container, reparsedStr));
+        Assert.Equal(bigger, reparsedStr.Entries[0].Data);
+
+        // asm bytes re-read the same way
+        var asm2 = AsmFile.Read(asmEntry.Name, asm.ToBytes());
+        Assert.Empty(AsmFile.Verify(asm2.Containers[0], reparsedStr));
+
+        // Rewrite the outer archive with both replacements and read it back.
+        strEntry.Replace(newStrBytes);
+        asmEntry.Replace(asm.ToBytes());
+        var outer = Packfile.Read("x.vpp_pc", vpp.Write());
+        Assert.Equal(newStrBytes, outer.Find(strEntry.Name)!.Data);
+        Assert.Equal(asm.ToBytes(), outer.Find(asmEntry.Name)!.Data);
+    }
+
+    [Fact]
+    public void PegTableMatchesGpuFile()
+    {
+        var cpu = Sample("xray_effect.cpeg_pc");
+        var gpu = Sample("xray_effect.gpeg_pc");
+        if (cpu == null || gpu == null) return;
+        var peg = PegFile.Read(File.ReadAllBytes(cpu));
+        var gpuLength = new FileInfo(gpu).Length;
+        Assert.NotEmpty(peg.Textures);
+        foreach (var t in peg.Textures)
+        {
+            output.WriteLine(t.ToString() + $" offset={t.DataOffset} frame={t.FrameSize} srgb={t.IsSrgb}");
+            Assert.True(t.DataOffset + t.FrameSize <= gpuLength);
+            if (PegFile.CanEncode(t.Format))
+                Assert.True(PegFile.FrameMatchesChain(t));
+        }
+    }
+
+    [Fact]
+    public void CharacterTablePatchRemovesHeadAndHidesCoat()
+    {
+        var path = Sample("table.vpp_pc");
+        if (path == null) return;
+        var vpp = Packfile.ReadFile(path);
+        var table = vpp.Find("character.xtbl")!;
+        var xml = Encoding.Latin1.GetString(table.Data);
+        var (mesh, rig, heads) = XtblPatcher.PlayerFiles(xml);
+        Assert.Equal("Mason.cmeshx", mesh);
+        Assert.Equal("Mason.rigx", rig);
+        Assert.Contains("base_hires_head", heads);
+
+        var result = XtblPatcher.PatchCharacterTable(xml, mesh!);
+        foreach (var c in result.Changes) output.WriteLine(c);
+        var after = XtblPatcher.PlayerFiles(result.Text);
+        Assert.Empty(after.heads);
+        Assert.Contains(result.Changes, c => c.Contains("rfg_PC") && c.Contains("Mason_Coat"));
+        Assert.Contains(result.Changes, c => c.Contains("mp_guerilla_engineer_mason"));
+        // nothing outside Mason's entries changed: same text once Mason entries are removed
+        Assert.True(xml.Length > result.Text.Length);
+        Assert.Contains("\r\n", result.Text);
+        var otherBefore = System.Text.RegularExpressions.Regex.Replace(xml, "<Character>((?!</Character>).)*Mason\\.cmeshx.*?</Character>", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var otherAfter = System.Text.RegularExpressions.Regex.Replace(result.Text, "<Character>((?!</Character>).)*Mason\\.cmeshx.*?</Character>", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.Equal(otherBefore, otherAfter);
+    }
+}
