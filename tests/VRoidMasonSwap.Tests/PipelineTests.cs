@@ -161,6 +161,10 @@ public class PipelineTests
             Assert.DoesNotContain(result.Files.Keys, k => k.EndsWith("unrelated.vpp_pc"));
 
             swap.Install(result);
+            var previewImage = PreviewRenderer.Render(result.Preview, 640, 480);
+            Assert.Contains(Enumerable.Range(0, previewImage.Width * previewImage.Height), i => previewImage.Pixels[i * 4] > 120);
+            var previewDir = Environment.GetEnvironmentVariable("PREVIEW_OUT");
+            if (previewDir != null) Png.Save(previewImage, Path.Combine(previewDir, $"{Path.GetFileNameWithoutExtension(file)}_{mode}.png"));
 
             // ---- read the installed files back exactly like the game would ----
             var humans = Packfile.ReadFile(Path.Combine(root, "data", "humans.vpp_pc"));
@@ -191,7 +195,6 @@ public class PipelineTests
             foreach (var v in mesh.Vertices) Assert.Equal(255, v.W0 + v.W1 + v.W2 + v.W3);
             var headBone = rig.Find("head")!.Index;
             var top = mesh.Vertices.OrderByDescending(v => v.Position.Y).Take(50).ToList();
-            _out.WriteLine("top: " + string.Join(", ", top.GroupBy(v => rig.Bones[space.ToRig(v.B0)].Name).Select(g => $"{g.Key}={g.Count()}")) + " head bone " + rig.Find("head")!.BindPosition);
             // (Seed-san's chest-mounted robot arm is not head geometry, so this sample is only used in keep-proportions mode.)
             Assert.True(top.Count(v => space.ToRig(v.B0) == headBone || rig.Bones[space.ToRig(v.B0)].Name.Contains("head")) > 40);
             var low = mesh.Vertices.Where(v => v.Position.Y < 0.2f).ToList();
