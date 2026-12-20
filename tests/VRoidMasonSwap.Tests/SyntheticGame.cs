@@ -316,7 +316,7 @@ public static class SyntheticGame
     public sealed record PackEntry(string Name, byte[] Data);
 
     /// <summary>Packfile v3. compacted = one sync-flushed zlib stream (like str2_pc files), else plain 2048-aligned.</summary>
-    public static byte[] Pack(string name, IReadOnlyList<PackEntry> entries, bool compacted, int alignment = 2048)
+    public static byte[] Pack(string name, IReadOnlyList<PackEntry> entries, bool compacted, int alignment = 2048, CompressionLevel level = CompressionLevel.SmallestSize)
     {
         var header = new byte[2048];
         Bin.W32(header, 0, Packfile.Signature);
@@ -340,7 +340,7 @@ public static class SyntheticGame
         {
             var block = new MemoryStream();
             block.Write(new byte[] { 0x78, 0xDA });
-            using var deflate = new DeflateStream(block, CompressionLevel.SmallestSize, leaveOpen: true);
+            using var deflate = new DeflateStream(block, level, leaveOpen: true);
             for (var i = 0; i < entries.Count; i++)
             {
                 var before = i == 0 ? 0 : block.Length; // first entry includes the zlib header

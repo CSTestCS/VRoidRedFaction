@@ -105,6 +105,29 @@ public class FormatTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void CompactedArchiveFromAnotherZlibPassesTheSelfCheck()
+    {
+        // The game's zlib and the one on the user's PC compress the same data to slightly different sizes.
+        var rnd = new Random(3);
+        var entries = Enumerable.Range(0, 5).Select(i =>
+        {
+            var d = new byte[30000 + i * 7000];
+            for (var k = 0; k < d.Length; k++) d[k] = (byte)(k % 5 == 0 ? rnd.Next(256) : (k / 100) % 256);
+            return new SyntheticGame.PackEntry($"f{i}.gpeg_pc", d);
+        }).ToList();
+        var original = SyntheticGame.Pack("x.str2_pc", entries, compacted: true, alignment: 1, level: System.IO.Compression.CompressionLevel.Fastest);
+        var vpp = Packfile.Read("x.str2_pc", original);
+        Assert.NotEqual(original, vpp.Write()); // really a different compressor output
+        Assert.Null(vpp.SelfCheck());
+
+        // A real structural difference is still caught: break one entry's offset field.
+        var broken = (byte[])original.Clone();
+        broken[2048 + 2 * 28 + 8] ^= 1;
+        var bad = Packfile.Read("x.str2_pc", broken);
+        Assert.NotNull(bad.SelfCheck());
+    }
+
+    [Fact]
     public void ReplacedEntryChangesSizeAndAsmFollows()
     {
         var path = Sample("dlcp01_activities.vpp_pc");

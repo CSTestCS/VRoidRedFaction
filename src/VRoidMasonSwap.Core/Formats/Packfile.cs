@@ -381,6 +381,7 @@ public sealed class Packfile
         var fresh = Read(Name, _original);
         var bytes = fresh.Write();
         if (bytes.AsSpan().SequenceEqual(_original)) return null;
+        if (Compressed && Condensed && CompactedStructureMatches(fresh, bytes) is var issue && issue == null) return null;
         var notes = new List<string> { $"{Name}: re-encoding the unmodified archive differs ({(Compressed ? Condensed ? "compacted" : "compressed" : "uncompressed")}, {fresh.LayoutDescription}, {_original.Length} -> {bytes.Length} bytes)" };
         foreach (var o in new[] { 336, 340, 344, 348, 352, 356, 360 })
             if (bytes.Length >= 2048 && Bin.U32(_original, o) != Bin.U32(bytes, o)) notes.Add($"header@{o}: {Bin.U32(_original, o)} vs {Bin.U32(bytes, o)}");
@@ -402,6 +403,39 @@ public sealed class Packfile
         for (var i = 0; i < Math.Min(3, Entries.Count); i++)
             notes.Add($"entry {i}: offset {Bin.U32(_original, HeaderSize + i * EntrySize + 8)}, size {Bin.U32(_original, HeaderSize + i * EntrySize + 16)}, compressed {Bin.U32(_original, HeaderSize + i * EntrySize + 20)}");
         return string.Join("; ", notes);
+    }
+
+    /// <summary>
+    /// Compacted archives are one zlib stream; different zlib builds compress the same data to slightly different
+    /// sizes, so a byte-exact match is not always possible. Instead require identical header and entry fields
+    /// apart from the compressed sizes, consistent compressed sizes, and identical contents.
+    /// </summary>
+    private string? CompactedStructureMatches(Packfile fresh, byte[] bytes)
+    {
+        if (bytes.Length < HeaderSize || bytes.Length > _original.Length + _original.Length / 4 + 65536) return "size out of range";
+        for (var o = 0; o < HeaderSize; o += 4)
+            if (o != 344 && o != 360 && Bin.U32(_original, o) != Bin.U32(bytes, o)) return $"header@{o}";
+        var dataLength = bytes.Length - fresh.DataBlockOffset;
+        if (Bin.U32(bytes, 344) != (uint)bytes.Length) return "file size field";
+        if (Bin.U32(bytes, 360) != (uint)dataLength) return "compressed size field";
+        if (Bin.U32(_original, 360) != (uint)(_original.Length - DataBlockOffset)) return "original compressed size field has another meaning";
+        long sum = 0, origSum = 0;
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            for (var f = 0; f < EntrySize; f += 4)
+                if (f != 20 && Bin.U32(_original, HeaderSize + i * EntrySize + f) != Bin.U32(bytes, HeaderSize + i * EntrySize + f)) return $"entry {i} field@{f}";
+            sum += Bin.U32(bytes, HeaderSize + i * EntrySize + 20);
+            origSum += Bin.U32(_original, HeaderSize + i * EntrySize + 20);
+        }
+        if (origSum != Bin.U32(_original, 360) || sum != dataLength) return "per-entry compressed sizes";
+        var namesStart = (int)Bin.Align(HeaderSize + Entries.Count * EntrySize, 2048);
+        if (!_original.AsSpan(namesStart, (int)DataBlockOffset - namesStart).SequenceEqual(bytes.AsSpan(namesStart, (int)DataBlockOffset - namesStart))) return "name block";
+        if (!_original.AsSpan((int)DataBlockOffset, 2).SequenceEqual(bytes.AsSpan((int)DataBlockOffset, 2))) return "zlib header";
+        if (!_original.AsSpan(_original.Length - 4).SequenceEqual(bytes.AsSpan(bytes.Length - 4))) return "stream ending";
+        var reread = Read(Name, bytes);
+        for (var i = 0; i < Entries.Count; i++)
+            if (!reread.Entries[i].Data.AsSpan().SequenceEqual(fresh.Entries[i].Data)) return $"contents of {Entries[i].Name}";
+        return null;
     }
 
     private static void PatchEntry(byte[] entries, int i, long offset, int size, uint compressedSize)
