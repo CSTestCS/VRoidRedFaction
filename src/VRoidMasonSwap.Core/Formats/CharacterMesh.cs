@@ -268,6 +268,17 @@ public sealed class CharacterMesh
         _tangentWNeg = tangentWCounts[lo] > 0 ? (byte)lo : (byte)0;
     }
 
+    /// <summary>
+    /// Normalise, except vectors that are already unit length within 8-bit quantisation error: those are kept
+    /// as they are so decoded game data packs back to the identical bytes.
+    /// </summary>
+    private static Vector3 UnitOr(Vector3 v, Vector3 fallback)
+    {
+        var len = v.Length();
+        if (len < 1e-6f) return fallback;
+        return MathF.Abs(len - 1) < 0.03f ? v : v / len;
+    }
+
     private static Vector3 Unpack(byte[] b, int o) => new(b[o] / 255f * 2 - 1, b[o + 1] / 255f * 2 - 1, b[o + 2] / 255f * 2 - 1);
     private static byte Pack(float v) => (byte)Math.Clamp((int)MathF.Round((v * 0.5f + 0.5f) * 255f), 0, 255);
 
@@ -383,10 +394,10 @@ public sealed class CharacterMesh
             var o = verticesStart + i * VertexStride;
             var v = verts[i];
             Bin.WV3(gpu, o, v.Position);
-            var n = v.Normal.LengthSquared() > 1e-12f ? Vector3.Normalize(v.Normal) : Vector3.UnitY;
+            var n = UnitOr(v.Normal, Vector3.UnitY);
             gpu[o + 12] = Pack(n.X); gpu[o + 13] = Pack(n.Y); gpu[o + 14] = Pack(n.Z); gpu[o + 15] = _normalW;
             var t3 = new Vector3(v.Tangent.X, v.Tangent.Y, v.Tangent.Z);
-            t3 = t3.LengthSquared() > 1e-12f ? Vector3.Normalize(t3) : Vector3.UnitX;
+            t3 = UnitOr(t3, Vector3.UnitX);
             gpu[o + 16] = Pack(t3.X); gpu[o + 17] = Pack(t3.Y); gpu[o + 18] = Pack(t3.Z);
             gpu[o + 19] = v.Tangent.W >= 0 ? _tangentWPos : _tangentWNeg;
             gpu[o + 20] = v.W0; gpu[o + 21] = v.W1; gpu[o + 22] = v.W2; gpu[o + 23] = v.W3;
